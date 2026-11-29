@@ -18,7 +18,11 @@ pub async fn generate_response(
 
     let context_results =
         search_context(query.clone(), book_id, pool, storage, model_config).await?;
-    let context = context_results.join("\n\n");
+    let context = context_results
+        .iter()
+        .map(|hit| hit.labeled())
+        .collect::<Vec<_>>()
+        .join("\n\n");
 
     let prompt = format!(
         "Use the following pieces of retrieved context to answer the user's question. \
@@ -205,7 +209,11 @@ pub async fn generate_lesson(
         model_config,
     )
     .await?;
-    let context = context_results.join("\n\n");
+    let context = context_results
+        .iter()
+        .map(|hit| hit.labeled())
+        .collect::<Vec<_>>()
+        .join("\n\n");
 
     let prompt = format!(
         "You are an expert tutor. Using the provided context from the book, \

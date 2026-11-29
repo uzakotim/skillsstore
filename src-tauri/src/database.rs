@@ -116,11 +116,31 @@ pub async fn load_database(path: String, pool: tauri::State<'_, SqlitePool>) -> 
                 .await
                 .map_err(|e| format!("Failed to clear table '{}': {}", table_name, e))?;
 
-            // Copy the backup table into the current database.
-            let insert_sql = format!(
-                r#"INSERT INTO main."{}" SELECT * FROM backup."{}""#,
-                escaped, escaped
-            );
+            // Older backups predate page_number. Fill it with 0 so the
+            // column counts still match the current chunks table.
+            let insert_sql = if table_name == "chunks" {
+                let has_page: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM pragma_table_info('chunks', 'backup') WHERE name = 'page_number'",
+                )
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|e| format!("Failed to inspect backup chunks schema: {}", e))?;
+                if has_page == 0 {
+                    "INSERT INTO main.\"chunks\" (id, book_id, chunk_index, content, faiss_id, page_number) \
+                     SELECT id, book_id, chunk_index, content, faiss_id, 0 FROM backup.\"chunks\""
+                        .to_string()
+                } else {
+                    format!(
+                        r#"INSERT INTO main."{}" SELECT * FROM backup."{}""#,
+                        escaped, escaped
+                    )
+                }
+            } else {
+                format!(
+                    r#"INSERT INTO main."{}" SELECT * FROM backup."{}""#,
+                    escaped, escaped
+                )
+            };
 
             sqlx::query(&insert_sql)
                 .execute(&mut *tx)

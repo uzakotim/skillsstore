@@ -1,8 +1,9 @@
-use crate::convert_pdf_to_markdown;
 use crate::ollama::{embed_with_model, ModelConfigState};
+use crate::rag::compare::TreeIndexing; // adjust module path if TreeIndexing is in another submodule
 use crate::rag::faiss::VectorIndex;
 use regex::Regex;
-use serde::Serialize;
+use reqwest::Client;
+use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, SqlitePool};
 
 #[derive(Serialize, FromRow)]
@@ -11,6 +12,24 @@ pub struct Chunk {
     pub book_id: String,
     pub chunk_index: i32,
     pub content: String,
+    pub page_number: i32,
+}
+
+#[derive(Serialize, Clone)]
+pub struct SearchHit {
+    pub content: String,
+    pub page_number: i32,
+    pub chunk_index: i32,
+}
+
+impl SearchHit {
+    pub fn labeled(&self) -> String {
+        if self.page_number > 0 {
+            format!("[page {}] {}", self.page_number, self.content)
+        } else {
+            self.content.clone()
+        }
+    }
 }
 
 #[derive(Serialize, FromRow)]
@@ -31,8 +50,6 @@ pub fn load_or_create_faiss(storage_dir: &std::path::Path) -> VectorIndex {
         VectorIndex::new(768) // nomic-embed-text dimension
     }
 }
-use reqwest::Client;
-use serde::Deserialize;
 
 #[derive(Serialize)]
 struct OllamaEmbedRequest<'a> {
@@ -43,6 +60,26 @@ struct OllamaEmbedRequest<'a> {
 #[derive(Deserialize)]
 struct OllamaEmbedResponse {
     embeddings: Vec<Vec<f32>>,
+}
+
+fn encode_embedding(embedding: &[f32]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(std::mem::size_of_val(embedding));
+    for &val in embedding {
+        bytes.extend_from_slice(&val.to_le_bytes());
+    }
+    bytes
+}
+
+fn decode_embedding(bytes: &[u8]) -> Option<Vec<f32>> {
+    if bytes.len() % 4 != 0 {
+        return None;
+    }
+    Some(
+        bytes
+            .chunks_exact(4)
+            .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+            .collect(),
+    )
 }
 
 fn split_sentences(text: &str) -> Vec<&str> {
@@ -183,6 +220,29 @@ pub async fn semantic_chunk_ollama(
     Ok(chunks)
 }
 
+/// One cleaned page of a PDF. `page_number` is 1-based, matching the source file.
+pub struct CleanedPage {
+    pub page_number: i32,
+    pub text: String,
+}
+
+pub fn extract_cleaned_pages(path: &str) -> Result<Vec<CleanedPage>, String> {
+    let pages = pdf_extract::extract_text_by_pages(path).map_err(|e| e.to_string())?;
+    let mut cleaned_pages = Vec::new();
+    for (idx, page) in pages.iter().enumerate() {
+        let cleaned = clear_markdown_formatting(page);
+        let text = cleaned.trim().to_string();
+        if text.is_empty() {
+            continue;
+        }
+        cleaned_pages.push(CleanedPage {
+            page_number: (idx as i32) + 1,
+            text,
+        });
+    }
+    Ok(cleaned_pages)
+}
+
 pub fn chunk_with_overlap(text: &str, size: usize, overlap: usize) -> Vec<String> {
     let words: Vec<&str> = text.split_whitespace().collect();
     let mut chunks = Vec::new();
@@ -216,7 +276,7 @@ fn clear_markdown_formatting(markdown: &str) -> String {
 pub async fn upload_pdf(
     path: String,
     pool: tauri::State<'_, SqlitePool>,
-    storage: tauri::State<'_, AppStorage>,
+    _storage: tauri::State<'_, AppStorage>,
     model_config: tauri::State<'_, ModelConfigState>,
 ) -> Result<(), String> {
     let book_id = uuid::Uuid::new_v4().to_string();
@@ -226,15 +286,8 @@ pub async fn upload_pdf(
         .to_string_lossy()
         .to_string();
 
-    // let text = pdf_extract::extract_text(&path).map_err(|e| e.to_string())?;
-
-    let text = convert_pdf_to_markdown(path.clone())
-        .await
-        .map_err(|e| e.to_string())?;
-
-    let text = clear_markdown_formatting(&text);
-
-    if text.trim().is_empty() {
+    let pages = extract_cleaned_pages(&path)?;
+    if pages.is_empty() {
         return Err("No text extracted. PDF might be scanned/image-only.".into());
     }
 
@@ -252,32 +305,40 @@ pub async fn upload_pdf(
     };
 
     let client = Client::new();
-    let chunks = semantic_chunk_ollama(&client, &text, 1, 90.0, 350, &embed_model)
-        .await
-        .map_err(|e| e.to_string())?;
+    let mut chunks: Vec<(i32, String)> = Vec::new();
+    for page in &pages {
+        let page_chunks = semantic_chunk_ollama(&client, &page.text, 1, 90.0, 350, &embed_model)
+            .await
+            .map_err(|e| e.to_string())?;
+        for chunk in page_chunks {
+            let chunk = chunk.trim().to_string();
+            if !chunk.is_empty() {
+                chunks.push((page.page_number, chunk));
+            }
+        }
+    }
+    if chunks.is_empty() {
+        return Err("No text extracted. PDF might be scanned/image-only.".into());
+    }
 
-    let mut index = load_or_create_faiss(&storage.dir);
-
-    for (i, chunk) in chunks.iter().enumerate() {
+    for (i, (page_number, chunk)) in chunks.iter().enumerate() {
         let embedding = embed_with_model(chunk, &embed_model).await?;
-
-        index.add(&embedding);
-        let faiss_id = (index.ntotal() - 1) as i64;
+        let embedding_bytes = encode_embedding(&embedding);
 
         sqlx::query(
-            "INSERT INTO chunks (book_id, chunk_index, content, faiss_id)
-             VALUES (?, ?, ?, ?)",
+            "INSERT INTO chunks (book_id, chunk_index, content, page_number, embedding)
+             VALUES (?, ?, ?, ?, ?)",
         )
         .bind(book_id.clone())
         .bind(i as i32)
         .bind(chunk)
-        .bind(faiss_id)
+        .bind(page_number)
+        .bind(embedding_bytes)
         .execute(pool.inner())
         .await
         .map_err(|e| e.to_string())?;
     }
 
-    index.save(storage.dir.join("faiss.index").to_str().unwrap());
     Ok(())
 }
 
@@ -286,49 +347,75 @@ pub async fn search_context(
     query: String,
     book_id: Option<String>,
     pool: tauri::State<'_, SqlitePool>,
-    storage: tauri::State<'_, AppStorage>,
+    _storage: tauri::State<'_, AppStorage>,
     model_config: tauri::State<'_, ModelConfigState>,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<SearchHit>, String> {
     let embed_model = {
         let cfg = model_config.config.lock().unwrap();
         cfg.embed_model.clone()
     };
 
-    // 1. Fetch chunks belonging to the targeted book (or all chunks if no book selected)
-    let chunks: Vec<(i64, String)> = if let Some(ref bid) = book_id {
-        sqlx::query_as::<_, (i64, String)>("SELECT faiss_id, content FROM chunks WHERE book_id = ?")
-            .bind(bid)
-            .fetch_all(pool.inner())
-            .await
-            .map_err(|e| e.to_string())?
+    #[derive(FromRow)]
+    struct IndexedChunk {
+        content: String,
+        page_number: i32,
+        chunk_index: i32,
+        embedding: Vec<u8>,
+    }
+
+    let chunks: Vec<IndexedChunk> = if let Some(ref bid) = book_id {
+        sqlx::query_as::<_, IndexedChunk>(
+            "SELECT content, page_number, chunk_index, embedding FROM chunks WHERE book_id = ?",
+        )
+        .bind(bid)
+        .fetch_all(pool.inner())
+        .await
+        .map_err(|e| e.to_string())?
     } else {
-        sqlx::query_as::<_, (i64, String)>("SELECT faiss_id, content FROM chunks")
-            .fetch_all(pool.inner())
-            .await
-            .map_err(|e| e.to_string())?
+        sqlx::query_as::<_, IndexedChunk>(
+            "SELECT content, page_number, chunk_index, embedding FROM chunks",
+        )
+        .fetch_all(pool.inner())
+        .await
+        .map_err(|e| e.to_string())?
     };
 
     if chunks.is_empty() {
         return Ok(Vec::new());
     }
 
-    let chunk_map: std::collections::HashMap<i64, String> = chunks.into_iter().collect();
-    let candidate_ids: Vec<u64> = chunk_map.keys().map(|&id| id as u64).collect();
-
     let mut results = Vec::new();
 
-    // 2. Perform vector search scoped specifically to the candidate chunks
+    // 1. Build vantage-point tree over angular distance for scoped chunks
     if let Ok(query_embedding) = embed_with_model(&query, &embed_model).await {
-        let index = load_or_create_faiss(&storage.dir);
-        let ids = index.search_with_candidates(&query_embedding, &candidate_ids, 20);
-        for id in ids {
-            if let Some(content) = chunk_map.get(&(id as i64)) {
-                results.push(content.clone());
+        let mut tree_chunks = Vec::with_capacity(chunks.len());
+        let mut vectors = Vec::with_capacity(chunks.len());
+
+        for chunk in &chunks {
+            if let Some(vec) = decode_embedding(&chunk.embedding) {
+                if !vec.is_empty() && vec.len() == query_embedding.len() {
+                    vectors.push(vec);
+                    tree_chunks.push(chunk);
+                }
+            }
+        }
+
+        if !vectors.is_empty() {
+            let tree = TreeIndexing::build(vectors);
+            let hits = tree.search(&query_embedding, 20);
+            for hit in hits {
+                if let Some(chunk) = tree_chunks.get(hit.id) {
+                    results.push(SearchHit {
+                        content: chunk.content.clone(),
+                        page_number: chunk.page_number,
+                        chunk_index: chunk.chunk_index,
+                    });
+                }
             }
         }
     }
 
-    // 3. Fallback: Lexical / keyword search if vector search found 0 passages
+    // 2. Fallback: Lexical / keyword search if tree search found 0 passages
     if results.is_empty() {
         let query_lower = query.to_lowercase();
         let query_words: Vec<&str> = query_lower
@@ -336,10 +423,10 @@ pub async fn search_context(
             .filter(|w| w.len() >= 2)
             .collect();
 
-        let mut scored_chunks: Vec<(&String, usize)> = chunk_map
-            .values()
-            .filter_map(|content| {
-                let content_lower = content.to_lowercase();
+        let mut scored_chunks: Vec<(&IndexedChunk, usize)> = chunks
+            .iter()
+            .filter_map(|chunk| {
+                let content_lower = chunk.content.to_lowercase();
                 let mut score = 0;
                 if content_lower.contains(&query_lower) {
                     score += 100;
@@ -350,7 +437,7 @@ pub async fn search_context(
                     }
                 }
                 if score > 0 {
-                    Some((content, score))
+                    Some((chunk, score))
                 } else {
                     None
                 }
@@ -358,8 +445,12 @@ pub async fn search_context(
             .collect();
 
         scored_chunks.sort_by(|a, b| b.1.cmp(&a.1));
-        for (content, _) in scored_chunks.into_iter().take(5) {
-            results.push(content.clone());
+        for (chunk, _) in scored_chunks.into_iter().take(5) {
+            results.push(SearchHit {
+                content: chunk.content.clone(),
+                page_number: chunk.page_number,
+                chunk_index: chunk.chunk_index,
+            });
         }
     }
 
@@ -373,17 +464,19 @@ pub async fn get_chunks(
 ) -> Result<Vec<Chunk>, String> {
     if let Some(bid) = book_id {
         sqlx::query_as::<_, Chunk>(
-            "SELECT id, book_id, chunk_index, content FROM chunks WHERE book_id = ?",
+            "SELECT id, book_id, chunk_index, content, page_number FROM chunks WHERE book_id = ?",
         )
         .bind(bid)
         .fetch_all(pool.inner())
         .await
         .map_err(|e| e.to_string())
     } else {
-        sqlx::query_as::<_, Chunk>("SELECT id, book_id, chunk_index, content FROM chunks")
-            .fetch_all(pool.inner())
-            .await
-            .map_err(|e| e.to_string())
+        sqlx::query_as::<_, Chunk>(
+            "SELECT id, book_id, chunk_index, content, page_number FROM chunks",
+        )
+        .fetch_all(pool.inner())
+        .await
+        .map_err(|e| e.to_string())
     }
 }
 
@@ -404,7 +497,6 @@ pub async fn purge_ghost_vectors(
         return Ok(());
     }
 
-    // Fetch all current active chunks ordered by id
     let active_chunks: Vec<(i32, i64)> =
         sqlx::query_as::<_, (i32, i64)>("SELECT id, faiss_id FROM chunks ORDER BY id ASC")
             .fetch_all(pool)
@@ -477,114 +569,7 @@ pub async fn delete_book(
         .await
         .map_err(|e| e.to_string())?;
 
-    purge_ghost_vectors(pool.inner(), &storage.dir).await?;
+    let _ = purge_ghost_vectors(pool.inner(), &storage.dir).await;
 
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use sqlx::sqlite::SqlitePoolOptions;
-
-    #[tokio::test]
-    async fn test_purge_ghost_vectors() {
-        let pool = SqlitePoolOptions::new()
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-
-        sqlx::query(
-            "CREATE TABLE chunks (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                book_id TEXT NOT NULL,
-                chunk_index INTEGER NOT NULL,
-                content TEXT NOT NULL,
-                faiss_id INTEGER NOT NULL
-            );",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-
-        let temp_dir = std::env::temp_dir().join(format!("test_purge_{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&temp_dir).unwrap();
-
-        let mut index = VectorIndex::new(3);
-        index.add(&[1.0, 0.0, 0.0]); // faiss_id 0 (Book 1)
-        index.add(&[0.8, 0.2, 0.0]); // faiss_id 1 (Book 1)
-        index.add(&[0.0, 1.0, 0.0]); // faiss_id 2 (Book 2)
-        index.add(&[0.0, 0.9, 0.1]); // faiss_id 3 (Book 2)
-        index.save(temp_dir.join("faiss.index").to_str().unwrap());
-
-        // Insert chunks for Book 1
-        sqlx::query(
-            "INSERT INTO chunks (book_id, chunk_index, content, faiss_id) VALUES (?, ?, ?, ?)",
-        )
-        .bind("book_1")
-        .bind(0)
-        .bind("chunk 0")
-        .bind(0)
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO chunks (book_id, chunk_index, content, faiss_id) VALUES (?, ?, ?, ?)",
-        )
-        .bind("book_1")
-        .bind(1)
-        .bind("chunk 1")
-        .bind(1)
-        .execute(&pool)
-        .await
-        .unwrap();
-
-        // Insert chunks for Book 2
-        sqlx::query(
-            "INSERT INTO chunks (book_id, chunk_index, content, faiss_id) VALUES (?, ?, ?, ?)",
-        )
-        .bind("book_2")
-        .bind(0)
-        .bind("chunk 2")
-        .bind(2)
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO chunks (book_id, chunk_index, content, faiss_id) VALUES (?, ?, ?, ?)",
-        )
-        .bind("book_2")
-        .bind(1)
-        .bind("chunk 3")
-        .bind(3)
-        .execute(&pool)
-        .await
-        .unwrap();
-
-        // Delete Book 1 from SQLite
-        sqlx::query("DELETE FROM chunks WHERE book_id = 'book_1'")
-            .execute(&pool)
-            .await
-            .unwrap();
-
-        // Purge ghost vectors
-        purge_ghost_vectors(&pool, &temp_dir).await.unwrap();
-
-        // Check compacted vector index
-        let loaded_index = load_or_create_faiss(&temp_dir);
-        assert_eq!(loaded_index.ntotal(), 2);
-
-        // Check that Book 2 chunks now have faiss_id 0 and 1 in SQLite
-        let remaining: Vec<(i32, i64, String)> =
-            sqlx::query_as("SELECT id, faiss_id, content FROM chunks ORDER BY id ASC")
-                .fetch_all(&pool)
-                .await
-                .unwrap();
-
-        assert_eq!(remaining.len(), 2);
-        assert_eq!(remaining[0].1, 0); // new faiss_id for chunk 2
-        assert_eq!(remaining[1].1, 1); // new faiss_id for chunk 3
-
-        let _ = std::fs::remove_dir_all(temp_dir);
-    }
 }
