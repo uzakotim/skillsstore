@@ -2,7 +2,7 @@ import React from "react";
 import { GraduationCap, Loader2Icon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { LearnTabs, ConceptsTab, ExcerptsTab, LessonTab } from "./tabs";
-import { AnalysisProgress, ConceptItem, LearnTab } from "@/types";
+import { AnalysisProgress, ConceptItem, LearnTab, SearchHit } from "@/types";
 
 export interface LearnModeProps {
   selectedBookId: string;
@@ -14,8 +14,8 @@ export interface LearnModeProps {
   onTabChange: (tab: LearnTab) => void;
   selectedConcept: string;
   onSelectConcept: (concept: string) => void;
-  relatedExcerpts: string[];
-  onSetRelatedExcerpts: (excerpts: string[]) => void;
+  relatedExcerpts: SearchHit[];
+  onSetRelatedExcerpts: (excerpts: SearchHit[]) => void;
   lesson: string;
   onGenerateLearningPath: () => void;
   onGetRelatedExcerpts: (concept: string) => void;
@@ -126,7 +126,13 @@ export const LearnMode: React.FC<LearnModeProps> = ({
               selectedConcept={selectedConcept}
               onSelectConcept={(conceptTitle, excerpts) => {
                 onSelectConcept(conceptTitle);
-                onSetRelatedExcerpts(excerpts);
+                onSetRelatedExcerpts(
+                  excerpts.map((content) => ({
+                    content,
+                    page_number: 0,
+                    chunk_index: 0,
+                  }))
+                );
                 onTabChange("excerpts");
               }}
               onFindRelatedExcerpts={onGetRelatedExcerpts}

@@ -1,12 +1,13 @@
 import React from "react";
 import { Loader2Icon, GraduationCap, BookOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { SearchHit } from "@/types";
 
 export interface ExcerptsTabProps {
   selectedConcept: string;
   selectedBookId: string;
   isGenerating: boolean;
-  relatedExcerpts: string[];
+  relatedExcerpts: SearchHit[];
   onGenerateLesson: () => void;
   onBrowseConcepts: () => void;
 }
@@ -61,7 +62,12 @@ export const ExcerptsTab: React.FC<ExcerptsTabProps> = ({
             {relatedExcerpts.map((excerpt, i) => (
               <div key={i} className="context-item">
                 <span className="context-num">{i + 1}</span>
-                <p className="context-text">"{excerpt}"</p>
+                <div className="context-body">
+                  {excerpt.page_number > 0 && (
+                    <span className="page-label">Page {excerpt.page_number}</span>
+                  )}
+                  <p className="context-text">"{excerpt.content}"</p>
+                </div>
               </div>
             ))}
           </div>

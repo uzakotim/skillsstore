@@ -3,7 +3,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Loader2Icon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Book, Chunk } from "@/types";
+import { Book, Chunk, SearchHit } from "@/types";
 
 interface SearchModeProps {
   selectedBook?: Book;
@@ -12,7 +12,7 @@ interface SearchModeProps {
   onSearch: () => void;
   onGenerate: () => void;
   isGenerating: boolean;
-  searchResults: string[];
+  searchResults: SearchHit[];
   aiResponse: string;
   showChunksPanel: boolean;
   onCloseChunksPanel: () => void;
@@ -155,7 +155,12 @@ export const SearchMode: React.FC<SearchModeProps> = ({
               {searchResults.map((res, i) => (
                 <div key={i} className="context-item">
                   <span className="context-num">{i + 1}</span>
-                  <p className="context-text">"{res}"</p>
+                  <div className="context-body">
+                    {res.page_number > 0 && (
+                      <span className="page-label">Page {res.page_number}</span>
+                    )}
+                    <p className="context-text">"{res.content}"</p>
+                  </div>
                 </div>
               ))}
             </div>
@@ -210,6 +215,11 @@ export const SearchMode: React.FC<SearchModeProps> = ({
                 <div key={chunk.id} className="chunk-item">
                   <div className="chunk-meta">
                     <span>Segment {chunk.chunk_index}</span>
+                    <span className="chunk-page">
+                      {chunk.page_number > 0
+                        ? `Page ${chunk.page_number}`
+                        : "Page unknown"}
+                    </span>
                     <span className="chunk-id">
                       {chunk.book_id.slice(0, 8)}
                     </span>

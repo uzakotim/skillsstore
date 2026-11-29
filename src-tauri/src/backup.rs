@@ -121,6 +121,48 @@ fn add_file_to_zip(
     Ok(())
 }
 
+fn optional_copy_file(source: &Path, destination: &Path) -> Result<(), String> {
+    if source.exists() && source.is_file() {
+        copy_file(source, destination)?;
+    }
+    Ok(())
+}
+
+fn optional_add_file_to_zip(
+    zip: &mut ZipWriter<File>,
+    source: &Path,
+    archive_path: &str,
+    options: SimpleFileOptions,
+) -> Result<(), String> {
+    if source.exists() && source.is_file() {
+        add_file_to_zip(zip, source, archive_path, options)?;
+    }
+    Ok(())
+}
+
+fn extract_optional_zip_file(
+    archive: &mut ZipArchive<File>,
+    archive_name: &str,
+    destination: &Path,
+) -> Result<(), String> {
+    validate_zip_path(archive_name)?;
+
+    if let Ok(mut entry) = archive.by_name(archive_name) {
+        if entry.is_dir() {
+            return Err(format!("Backup entry '{}' is a directory", archive_name));
+        }
+
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent).map_err(error_string)?;
+        }
+
+        let mut output = File::create(destination).map_err(error_string)?;
+        io::copy(&mut entry, &mut output).map_err(error_string)?;
+    }
+
+    Ok(())
+}
+
 fn create_backup_zip(
     staging: &Path,
     destination: &Path,
@@ -150,7 +192,7 @@ fn create_backup_zip(
         options,
     )?;
 
-    add_file_to_zip(
+    optional_add_file_to_zip(
         &mut zip,
         &staging.join("faiss/faiss.index"),
         "faiss/faiss.index",
@@ -254,7 +296,7 @@ fn extract_backup(zip_path: &Path, staging: &Path) -> Result<BackupManifest, Str
         &staging.join("database/app.db"),
     )?;
 
-    extract_zip_file(
+    extract_optional_zip_file(
         &mut archive,
         "faiss/faiss.index",
         &staging.join("faiss/faiss.index"),
@@ -658,7 +700,7 @@ pub async fn save_backup(
          */
         model_config.save();
 
-        copy_file(
+        optional_copy_file(
             &storage.dir.join("faiss.index"),
             &staging.join("faiss/faiss.index"),
         )?;
@@ -864,7 +906,7 @@ pub async fn load_backup(
         /*
          * Restore FAISS.
          */
-        copy_file(
+        optional_copy_file(
             &staging.join("faiss/faiss.index"),
             &storage.dir.join("faiss.index"),
         )?;

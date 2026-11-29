@@ -19,6 +19,7 @@ import type {
   ConceptItem,
   AnalysisProgress,
   LearnTab,
+  SearchHit,
 } from "@/types";
 
 export type {
@@ -28,6 +29,7 @@ export type {
   ConceptItem,
   AnalysisProgress,
   LearnTab,
+  SearchHit,
 };
 
 function App() {
@@ -35,7 +37,7 @@ function App() {
   const [books, setBooks] = useState<Book[]>([]);
   const [selectedBookId, setSelectedBookId] = useState<string>("");
   const [chunks, setChunks] = useState<Chunk[]>([]);
-  const [searchResults, setSearchResults] = useState<string[]>([]);
+  const [searchResults, setSearchResults] = useState<SearchHit[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [aiResponse, setAiResponse] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
@@ -46,7 +48,7 @@ function App() {
   const [lesson, setLesson] = useState("");
 
   const [learningPath, setLearningPath] = useState("");
-  const [relatedExcerpts, setRelatedExcerpts] = useState<string[]>([]);
+  const [relatedExcerpts, setRelatedExcerpts] = useState<SearchHit[]>([]);
   const [selectedConcept, setSelectedConcept] = useState("");
 
   const [isUploading, setIsUploading] = useState(false);
@@ -553,7 +555,7 @@ function App() {
 
     // Now proceed with your existing search flow using queryToUse
     try {
-      const results = await invoke<string[]>("search_context", {
+      const results = await invoke<SearchHit[]>("search_context", {
         query: queryToUse,
         bookId: selectedBookId || null,
       });
@@ -640,7 +642,7 @@ function App() {
     setConsoleMsg(`Finding passages related to "${concept}"...`);
 
     try {
-      const results = await invoke<string[]>("search_context", {
+      const results = await invoke<SearchHit[]>("search_context", {
         query: concept,
         bookId: selectedBookId,
       });

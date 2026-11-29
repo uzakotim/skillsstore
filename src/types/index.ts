@@ -3,6 +3,13 @@ export interface Chunk {
   book_id: string;
   chunk_index: number;
   content: string;
+  page_number: number;
+}
+
+export interface SearchHit {
+  content: string;
+  page_number: number;
+  chunk_index: number;
 }
 
 export interface Book {

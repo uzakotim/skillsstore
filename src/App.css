@@ -692,6 +692,11 @@
   display: flex; align-items: center; justify-content: center;
   flex-shrink: 0;
 }
+.context-body { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.page-label, .chunk-page {
+  font-size: 0.68rem; font-weight: 700; font-style: normal;
+  letter-spacing: 0.02em; color: var(--primary);
+}
 .context-text {
   font-size: 0.82rem; line-height: 1.6;
   color: var(--foreground); font-style: italic; margin: 0;
