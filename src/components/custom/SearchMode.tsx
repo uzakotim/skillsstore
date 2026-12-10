@@ -132,7 +132,7 @@ export const SearchMode: React.FC<SearchModeProps> = ({
           )}
         </div>
 
-        <div className="context-panel">
+        <div className="context-panel max-w-[500px]">
           <div className="panel-header">
             <svg
               width="15"
@@ -159,7 +159,7 @@ export const SearchMode: React.FC<SearchModeProps> = ({
                     {res.page_number > 0 && (
                       <span className="page-label">Page {res.page_number}</span>
                     )}
-                    <p className="context-text">"{res.content}"</p>
+                    <p className="context-text text-justify">"{res.content}"</p>
                   </div>
                 </div>
               ))}

@@ -257,6 +257,19 @@ pub fn chunk_with_overlap(text: &str, size: usize, overlap: usize) -> Vec<String
     chunks
 }
 
+fn is_unusual_symbol(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{FFFD}' // Unicode replacement character ()
+            | '\u{E000}'..='\u{F8FF}' // BMP Private Use Area
+            | '\u{F0000}'..='\u{FFFFD}' // Supplementary Private Use Area-A
+            | '\u{100000}'..='\u{10FFFD}' // Supplementary Private Use Area-B
+            | '\u{200B}'..='\u{200F}' // Zero-width spaces and direction marks
+            | '\u{202A}'..='\u{202E}' // Directional formatting characters
+            | '\u{FEFF}' // Byte order mark / zero-width no-break space
+    ) || (ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
+}
+
 fn clear_markdown_formatting(markdown: &str) -> String {
     // 1. Remove ***, ###, and multi-line code blocks inside ``` ```
     let md_re = Regex::new(r"(?s)\*\*\*|###|```.*?```").unwrap();
@@ -267,7 +280,13 @@ fn clear_markdown_formatting(markdown: &str) -> String {
     let gibberish_re = Regex::new(r"\b[a-zA-Z]{1,2}(?:\s+[a-zA-Z]{1,2}){2,}\b").unwrap();
     let cleaned = gibberish_re.replace_all(&cleaned, "");
 
-    // 3. Clean up any double spaces left behind
+    // 3. Remove unusual/corrupted symbols (e.g. , control chars, private-use glyphs, zero-width chars)
+    let cleaned: String = cleaned
+        .chars()
+        .filter(|&ch| !is_unusual_symbol(ch))
+        .collect();
+
+    // 4. Clean up any double spaces left behind
     let space_re = Regex::new(r" {2,}").unwrap();
     space_re.replace_all(cleaned.trim(), " ").to_string()
 }
@@ -572,4 +591,23 @@ pub async fn delete_book(
     let _ = purge_ghost_vectors(pool.inner(), &storage.dir).await;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clear_markdown_formatting;
+
+    #[test]
+    fn removes_unusual_symbols_and_markdown() {
+        let input = "### Title \u{FFFD}\u{FFFD}\u{FFFD} with \u{E001}private\u{0007} and\u{200B} zero-width *** text.";
+        let output = clear_markdown_formatting(input);
+        assert_eq!(output, "Title with private and zero-width text.");
+    }
+
+    #[test]
+    fn preserves_normal_text_and_punctuation() {
+        let input = "RAG (Retrieval-Augmented Generation) costs $0.01 — it’s \"fast\" & accurate!";
+        let output = clear_markdown_formatting(input);
+        assert_eq!(output, input);
+    }
 }
