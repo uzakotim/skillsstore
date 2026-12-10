@@ -12,7 +12,7 @@ pub use books::AppStorage;
 pub use dockling::{convert_pdf_to_markdown, start_dockling, DocklingProcess};
 pub use ollama::{ModelConfig, ModelConfigState, OllamaProcess};
 
-use books::{delete_book, get_books, get_chunks, search_context, upload_pdf};
+use books::{delete_book, get_books, get_chunks, reorder_books, search_context, upload_pdf};
 use database::{load_database, save_database};
 use learning::{
     export_notes, generate_learning_path, generate_lesson, generate_response, get_lesson,
@@ -85,6 +85,7 @@ pub fn run() {
             search_context,
             get_chunks,
             get_books,
+            reorder_books,
             delete_book,
             generate_response,
             generate_learning_path,

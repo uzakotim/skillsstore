@@ -839,6 +839,10 @@ pub async fn load_backup(
             .await
             .map_err(|e| format!("Failed to restore database: {}", e))?;
 
+        crate::sqlx_db::ensure_books_sort_order(pool.inner())
+            .await
+            .map_err(|e| format!("Failed to migrate restored books table: {}", e))?;
+
         /*
          * Rebuild the application's PDF directory.
          */

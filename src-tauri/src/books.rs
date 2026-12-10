@@ -310,7 +310,10 @@ pub async fn upload_pdf(
         return Err("No text extracted. PDF might be scanned/image-only.".into());
     }
 
-    sqlx::query("INSERT INTO books (id, title, file_path) VALUES (?, ?, ?)")
+    sqlx::query(
+        "INSERT INTO books (id, title, file_path, sort_order)
+         VALUES (?, ?, ?, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM books))",
+    )
         .bind(book_id.clone())
         .bind(title)
         .bind(path)
@@ -501,10 +504,37 @@ pub async fn get_chunks(
 
 #[tauri::command]
 pub async fn get_books(pool: tauri::State<'_, SqlitePool>) -> Result<Vec<Book>, String> {
-    sqlx::query_as::<_, Book>("SELECT id, title FROM books")
-        .fetch_all(pool.inner())
-        .await
-        .map_err(|e| e.to_string())
+    sqlx::query_as::<_, Book>(
+        "SELECT id, title FROM books ORDER BY sort_order ASC, created_at ASC, rowid ASC",
+    )
+    .fetch_all(pool.inner())
+    .await
+    .map_err(|e| e.to_string())
+}
+
+pub async fn reorder_books_in_db(
+    pool: &SqlitePool,
+    book_ids: &[String],
+) -> Result<(), String> {
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    for (idx, book_id) in book_ids.iter().enumerate() {
+        sqlx::query("UPDATE books SET sort_order = ? WHERE id = ?")
+            .bind(idx as i64)
+            .bind(book_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    tx.commit().await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn reorder_books(
+    book_ids: Vec<String>,
+    pool: tauri::State<'_, SqlitePool>,
+) -> Result<(), String> {
+    reorder_books_in_db(pool.inner(), &book_ids).await
 }
 
 pub async fn purge_ghost_vectors(
@@ -595,7 +625,10 @@ pub async fn delete_book(
 
 #[cfg(test)]
 mod tests {
-    use super::clear_markdown_formatting;
+    use super::{clear_markdown_formatting, reorder_books_in_db, Book};
+    use crate::sqlx_db::init_db;
+    use sqlx::sqlite::SqliteConnectOptions;
+    use std::str::FromStr;
 
     #[test]
     fn removes_unusual_symbols_and_markdown() {
@@ -609,5 +642,35 @@ mod tests {
         let input = "RAG (Retrieval-Augmented Generation) costs $0.01 — it’s \"fast\" & accurate!";
         let output = clear_markdown_formatting(input);
         assert_eq!(output, input);
+    }
+
+    #[tokio::test]
+    async fn reorders_books_in_sqlite() {
+        let options = SqliteConnectOptions::from_str("sqlite::memory:").unwrap();
+        let pool = init_db(options).await.unwrap();
+
+        for (idx, id) in ["b1", "b2", "b3"].iter().enumerate() {
+            sqlx::query("INSERT INTO books (id, title, file_path, sort_order) VALUES (?, ?, ?, ?)")
+                .bind(id)
+                .bind(format!("Book {id}"))
+                .bind(format!("/tmp/{id}.pdf"))
+                .bind(idx as i64)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+
+        let new_order = vec!["b3".to_string(), "b1".to_string(), "b2".to_string()];
+        reorder_books_in_db(&pool, &new_order).await.unwrap();
+
+        let books: Vec<Book> = sqlx::query_as(
+            "SELECT id, title FROM books ORDER BY sort_order ASC, created_at ASC, rowid ASC",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+
+        let ids: Vec<String> = books.into_iter().map(|b| b.id).collect();
+        assert_eq!(ids, new_order);
     }
 }
