@@ -34,6 +34,11 @@ export const ConceptsTab: React.FC<ConceptsTabProps> = ({
     }
   };
 
+  const handleSelectConcept = (item: ConceptItem) => {
+    setModalTitle(item.title);
+    setModalDescription(item.description || "");
+    setModalOpen(true);
+  }
   return (
     <div className="concepts-tab-content animate-fadein">
       {/* Concept search & custom prompt box */}
@@ -60,11 +65,12 @@ export const ConceptsTab: React.FC<ConceptsTabProps> = ({
           {parsedConcepts.map((item, idx) => (
             <div
               key={item.id || idx}
-              className={`concept-card ${
-                selectedConcept === item.title ? "active" : ""
-              }`}
-              onClick={() => {
-                onSelectConcept(item.title, item.excerpts || []);
+              className={`concept-card ${selectedConcept === item.title ? "active" : ""
+                }`}
+              onClick={(e) => {
+                e.stopPropagation();
+                // onSelectConcept(item.title, item.excerpts || []);
+                handleSelectConcept(item);
               }}
             >
               <div className="concept-card-header">
@@ -86,7 +92,10 @@ export const ConceptsTab: React.FC<ConceptsTabProps> = ({
                 >
                   Concept
                 </span>
-                <span className="concept-action">
+                <span onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectConcept(item.title, item.excerpts || []);
+                }} className="concept-action">
                   View Excerpts{" "}
                   <ArrowRight className="w-3.5 h-3.5 ml-1 inline" />
                 </span>

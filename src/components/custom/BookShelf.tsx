@@ -1,5 +1,5 @@
 import { LucideNotebook } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 interface Book {
   id: string;
@@ -39,12 +39,20 @@ function colorFromTitle(title: string): {
 function BookSpine({
   book,
   isSelected,
+  isDragging = false,
+  shiftX = 0,
   onClick,
+  onPointerDown,
+  wrapperRef,
   isNew = false,
 }: {
   book: Book;
   isSelected: boolean;
+  isDragging?: boolean;
+  shiftX?: number;
   onClick: () => void;
+  onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => void;
+  wrapperRef: (el: HTMLDivElement | null) => void;
   isNew?: boolean;
 }) {
   const [hovered, setHovered] = useState(false);
@@ -53,9 +61,14 @@ function BookSpine({
 
   return (
     <div
-      className={`book-spine-wrapper ${isSelected ? "selected" : ""} ${isNew ? "book-new" : ""}`}
+      ref={wrapperRef}
+      className={`book-spine-wrapper ${isSelected ? "selected" : ""} ${isDragging ? "dragging" : ""} ${isNew ? "book-new" : ""}`}
+      style={{
+        transform: shiftX !== 0 ? `translateX(${shiftX}px)` : undefined,
+      }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
+      onPointerDown={onPointerDown}
       onClick={onClick}
       title={book.title}
     >
@@ -63,12 +76,20 @@ function BookSpine({
         className="book-spine"
         style={{
           background: `linear-gradient(to right, ${colors.spine}, ${colors.cover})`,
-          boxShadow: isSelected
-            ? `0 -8px 24px ${colors.accent}66, 0 4px 12px rgba(0,0,0,0.3)`
-            : hovered
-              ? `0 -6px 16px ${colors.accent}44, 0 2px 8px rgba(0,0,0,0.2)`
-              : "0 2px 4px rgba(0,0,0,0.15)",
-          transform: isSelected ? "translateY(-10px) scaleY(1.03)" : hovered ? "translateY(-6px)" : "translateY(0)",
+          boxShadow: isDragging
+            ? `0 -10px 26px ${colors.accent}77, 0 8px 18px rgba(0,0,0,0.35)`
+            : isSelected
+              ? `0 -8px 24px ${colors.accent}66, 0 4px 12px rgba(0,0,0,0.3)`
+              : hovered
+                ? `0 -6px 16px ${colors.accent}44, 0 2px 8px rgba(0,0,0,0.2)`
+                : "0 2px 4px rgba(0,0,0,0.15)",
+          transform: isDragging
+            ? "translateY(-12px) scale(1.04)"
+            : isSelected
+              ? "translateY(-10px) scaleY(1.03)"
+              : hovered
+                ? "translateY(-6px)"
+                : "translateY(0)",
         }}
       >
         {/* Spine highlight */}
@@ -83,10 +104,18 @@ function BookSpine({
       {/* Shadow under book */}
       <div
         className="book-shadow"
-        style={{ opacity: isSelected ? 0.5 : hovered ? 0.35 : 0.2 }}
+        style={{ opacity: isDragging ? 0.45 : isSelected ? 0.5 : hovered ? 0.35 : 0.2 }}
       />
     </div>
   );
+}
+
+interface DragState {
+  bookId: string;
+  initialIndex: number;
+  targetIndex: number;
+  dx: number;
+  slotStep: number;
 }
 
 interface BookShelfProps {
@@ -94,6 +123,7 @@ interface BookShelfProps {
   selectedBookId: string;
   onSelectBook: (id: string) => void;
   onDeleteBook: () => void;
+  onReorderBooks?: (books: Book[]) => void;
   isUploading?: boolean;
   newBookId?: string | null;
   hasExtractedConcepts?: boolean;
@@ -106,12 +136,109 @@ export default function BookShelf({
   selectedBookId,
   onSelectBook,
   onDeleteBook,
+  onReorderBooks,
   isUploading = false,
   newBookId = null,
   hasExtractedConcepts = false,
   onExportNotes,
   isExporting = false,
 }: BookShelfProps) {
+  const itemRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const didDragRef = useRef(false);
+  const cleanupRef = useRef<(() => void) | null>(null);
+  const [dragState, setDragState] = useState<DragState | null>(null);
+
+  useEffect(() => {
+    return () => {
+      cleanupRef.current?.();
+    };
+  }, []);
+
+  const handleBookPointerDown = (
+    e: React.PointerEvent<HTMLDivElement>,
+    bookId: string,
+    initialIndex: number
+  ) => {
+    if (e.button !== 0 || books.length < 2) return;
+
+    cleanupRef.current?.();
+    didDragRef.current = false;
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const centers = books.map((b) => {
+      const el = itemRefs.current.get(b.id);
+      if (!el) return 0;
+      const rect = el.getBoundingClientRect();
+      return rect.left + rect.width / 2;
+    });
+    const slotStep = centers.length >= 2 ? Math.max(centers[1] - centers[0], 32) : 35;
+
+    let isDragging = false;
+    let latestTargetIndex = initialIndex;
+
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      const dx = moveEvent.clientX - startX;
+      const dy = moveEvent.clientY - startY;
+
+      if (!isDragging) {
+        if (Math.hypot(dx, dy) <= 5) return;
+        isDragging = true;
+        didDragRef.current = true;
+      }
+
+      const dragCenter = centers[initialIndex] + dx;
+      let targetIndex = initialIndex;
+      let bestDist = Infinity;
+      for (let i = 0; i < centers.length; i++) {
+        const dist = Math.abs(dragCenter - centers[i]);
+        if (dist < bestDist) {
+          bestDist = dist;
+          targetIndex = i;
+        }
+      }
+
+      latestTargetIndex = targetIndex;
+      setDragState({
+        bookId,
+        initialIndex,
+        targetIndex,
+        dx,
+        slotStep,
+      });
+    };
+
+    const finishDrag = () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", finishDrag);
+      window.removeEventListener("pointercancel", finishDrag);
+      cleanupRef.current = null;
+
+      if (isDragging && latestTargetIndex !== initialIndex) {
+        const reordered = [...books];
+        const [moved] = reordered.splice(initialIndex, 1);
+        reordered.splice(latestTargetIndex, 0, moved);
+        onReorderBooks?.(reordered);
+      }
+
+      setDragState(null);
+      if (isDragging) {
+        setTimeout(() => {
+          didDragRef.current = false;
+        }, 0);
+      }
+    };
+
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", finishDrag);
+    window.addEventListener("pointercancel", finishDrag);
+    cleanupRef.current = () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", finishDrag);
+      window.removeEventListener("pointercancel", finishDrag);
+    };
+  };
+
   return (
     <div className="bookshelf-container">
       <div className="bookshelf-label">
@@ -133,15 +260,50 @@ export default function BookShelf({
               </div>
             )}
 
-            {books.map((book) => (
-              <BookSpine
-                key={book.id}
-                book={book}
-                isSelected={selectedBookId === book.id}
-                onClick={() => onSelectBook(selectedBookId === book.id ? "" : book.id)}
-                isNew={newBookId === book.id}
-              />
-            ))}
+            {books.map((book, index) => {
+              const isDraggingThis = dragState?.bookId === book.id;
+              let shiftX = 0;
+              if (dragState) {
+                if (isDraggingThis) {
+                  shiftX = dragState.dx;
+                } else if (
+                  dragState.initialIndex < dragState.targetIndex &&
+                  index > dragState.initialIndex &&
+                  index <= dragState.targetIndex
+                ) {
+                  shiftX = -dragState.slotStep;
+                } else if (
+                  dragState.initialIndex > dragState.targetIndex &&
+                  index >= dragState.targetIndex &&
+                  index < dragState.initialIndex
+                ) {
+                  shiftX = dragState.slotStep;
+                }
+              }
+
+              return (
+                <BookSpine
+                  key={book.id}
+                  book={book}
+                  isSelected={selectedBookId === book.id}
+                  isDragging={isDraggingThis}
+                  shiftX={shiftX}
+                  wrapperRef={(el) => {
+                    if (el) {
+                      itemRefs.current.set(book.id, el);
+                    } else {
+                      itemRefs.current.delete(book.id);
+                    }
+                  }}
+                  onPointerDown={(e) => handleBookPointerDown(e, book.id, index)}
+                  onClick={() => {
+                    if (didDragRef.current) return;
+                    onSelectBook(selectedBookId === book.id ? "" : book.id);
+                  }}
+                  isNew={newBookId === book.id}
+                />
+              );
+            })}
 
             {/* Ghost book while uploading */}
             {isUploading && (

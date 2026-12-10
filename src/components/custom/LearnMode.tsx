@@ -124,17 +124,19 @@ export const LearnMode: React.FC<LearnModeProps> = ({
               learningPath={learningPath}
               parsedConcepts={parsedConcepts}
               selectedConcept={selectedConcept}
-              onSelectConcept={(conceptTitle, excerpts) => {
-                onSelectConcept(conceptTitle);
-                onSetRelatedExcerpts(
-                  excerpts.map((content) => ({
-                    content,
-                    page_number: 0,
-                    chunk_index: 0,
-                  }))
-                );
-                onTabChange("excerpts");
-              }}
+              onSelectConcept={
+
+                (conceptTitle, excerpts) => {
+                  onSelectConcept(conceptTitle);
+                  onSetRelatedExcerpts(
+                    excerpts.map((content) => ({
+                      content,
+                      page_number: 0,
+                      chunk_index: 0,
+                    }))
+                  );
+                  onTabChange("excerpts");
+                }}
               onFindRelatedExcerpts={onGetRelatedExcerpts}
               isGenerating={isGenerating}
             />

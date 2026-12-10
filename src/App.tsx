@@ -91,6 +91,21 @@ function App() {
     }
   }, []);
 
+  const handleReorderBooks = useCallback(
+    async (reorderedBooks: Book[]) => {
+      setBooks(reorderedBooks);
+      try {
+        await invoke("reorder_books", {
+          bookIds: reorderedBooks.map((b) => b.id),
+        });
+      } catch (error) {
+        console.error("Error reordering books:", error);
+        fetchBooks();
+      }
+    },
+    [fetchBooks]
+  );
+
 
   const fetchModelConfig = useCallback(async () => {
     try {
@@ -711,6 +726,7 @@ function App() {
               selectedBookId={selectedBookId}
               onSelectBook={setSelectedBookId}
               onDeleteBook={handleDeleteBook}
+              onReorderBooks={handleReorderBooks}
               isUploading={isUploading}
               newBookId={newBookId}
               hasExtractedConcepts={Boolean(selectedBookId && parsedConcepts.length > 0)}

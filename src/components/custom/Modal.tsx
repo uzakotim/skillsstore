@@ -1,16 +1,36 @@
 import { Button } from "@/components/ui/button";
 import { X } from "lucide-react";
 
+import { useEffect } from "react";
+import { createPortal } from "react-dom";
 
-export const Modal = ({ isOpen, onClose, children }: { isOpen: boolean; onClose: () => void; children: React.ReactNode }) => {
+export const Modal = ({
+    isOpen,
+    onClose,
+    children,
+}: {
+    isOpen: boolean;
+    onClose: () => void;
+    children: React.ReactNode;
+}) => {
+    useEffect(() => {
+        if (!isOpen) return;
+        document.body.style.overflow = "hidden";
+        return () => {
+            document.body.style.overflow = "";
+        };
+    }, [isOpen]);
+
     if (!isOpen) return null;
-    return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center">
-            <div className="absolute inset-0 bg-black/50" onClick={onClose} />
-            <div className=" z-50 bg-white p-10 rounded-lg shadow-lg max-w-[60%] my-auto">
+
+    return createPortal(
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <div className="fixed inset-0 bg-black/50" onClick={onClose} />
+            <div className="relative z-10 bg-white p-10 rounded-lg shadow-lg max-w-[60%] max-h-[90vh] overflow-y-auto">
                 {children}
             </div>
-        </div>
+        </div>,
+        document.body
     );
 };
 
