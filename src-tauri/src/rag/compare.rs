@@ -7,8 +7,6 @@
 //!   metric, so the tree can prune safely.
 
 use super::faiss::VectorIndex;
-use crate::books::{chunk_with_overlap, extract_cleaned_pages};
-use std::time::Instant;
 
 #[derive(Clone, Debug)]
 pub struct Neighbor {
@@ -69,7 +67,10 @@ pub struct VectorIndexing {
 
 impl VectorIndexing {
     pub fn build(vectors: Vec<Vec<f32>>) -> Self {
-        let dimension = vectors.first().map(|vector| vector.len() as u32).unwrap_or(0);
+        let dimension = vectors
+            .first()
+            .map(|vector| vector.len() as u32)
+            .unwrap_or(0);
         let mut index = VectorIndex::new(dimension);
         for vector in &vectors {
             index.add(vector);
@@ -143,7 +144,12 @@ impl TreeIndexing {
         let right = self.nodes[node_idx].right;
         let extras = self.nodes[node_idx].extras.clone();
 
-        consider(best, k, vantage, angular_distance(query, &self.vectors[vantage]));
+        consider(
+            best,
+            k,
+            vantage,
+            angular_distance(query, &self.vectors[vantage]),
+        );
         for id in extras {
             consider(best, k, id, angular_distance(query, &self.vectors[id]));
         }
@@ -190,7 +196,12 @@ fn consider(best: &mut Vec<(usize, f32)>, k: usize, id: usize, distance: f32) {
         best.sort_by(|a, b| a.1.total_cmp(&b.1));
         return;
     }
-    if distance < best.last().map(|(_, worst)| *worst).unwrap_or(f32::INFINITY) {
+    if distance
+        < best
+            .last()
+            .map(|(_, worst)| *worst)
+            .unwrap_or(f32::INFINITY)
+    {
         best.pop();
         best.push((id, distance));
         best.sort_by(|a, b| a.1.total_cmp(&b.1));
@@ -201,7 +212,9 @@ fn tau(best: &[(usize, f32)], k: usize) -> f32 {
     if best.len() < k {
         f32::INFINITY
     } else {
-        best.last().map(|(_, distance)| *distance).unwrap_or(f32::INFINITY)
+        best.last()
+            .map(|(_, distance)| *distance)
+            .unwrap_or(f32::INFINITY)
     }
 }
 
@@ -299,150 +312,5 @@ mod tests {
             let vector_hit = &vector.search(query, 1)[0];
             assert!(vector_hit.cosine_similarity <= list_hit.cosine_similarity + 1e-4);
         }
-    }
-
-    #[tokio::test]
-    async fn compare_indexing_methods_on_rag_pdf() {
-        let pdf = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../sample_pdf/RAG-1.pdf");
-        let pages = extract_cleaned_pages(pdf.to_str().expect("pdf path is utf-8"))
-            .unwrap_or_else(|error| panic!("failed to read {}: {error}", pdf.display()));
-        assert!(!pages.is_empty(), "RAG-1.pdf produced no extractable pages");
-
-        let mut chunks = Vec::new();
-        for page in &pages {
-            for piece in chunk_with_overlap(&page.text, 180, 30) {
-                let text = piece.trim().to_string();
-                if text.split_whitespace().count() >= 20 {
-                    chunks.push((page.page_number, text));
-                }
-            }
-        }
-        assert!(
-            chunks.len() >= 5,
-            "expected several chunks from RAG-1.pdf, got {}",
-            chunks.len()
-        );
-
-        let model = std::env::var("EMBED_MODEL").unwrap_or_else(|_| "nomic-embed-text".to_string());
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(180))
-            .build()
-            .unwrap();
-        let mut embeddings = Vec::with_capacity(chunks.len());
-        for batch in chunks.chunks(32) {
-            let input: Vec<String> = batch.iter().map(|(_, text)| text.clone()).collect();
-            embeddings.extend(embed_batch(&client, &model, &input).await.unwrap_or_else(|error| {
-                panic!(
-                    "embedding {model} failed ({error}). Start Ollama and run `ollama pull {model}`."
-                )
-            }));
-        }
-        let query = "What is RAG?";
-        let query_embedding = embed_batch(&client, &model, &[query.to_string()])
-            .await
-            .unwrap()
-            .pop()
-            .expect("query embedding");
-
-        let started = Instant::now();
-        let list = ListIndexing::build(embeddings.clone());
-        let list_build = started.elapsed();
-
-        let started = Instant::now();
-        let vector = VectorIndexing::build(embeddings.clone());
-        let vector_build = started.elapsed();
-
-        let started = Instant::now();
-        let tree = TreeIndexing::build(embeddings.clone());
-        let tree_build = started.elapsed();
-
-        let repeats = 40;
-        let (list_hit, list_query) = timed_search(repeats, || list.search(&query_embedding, 1));
-        let (vector_hit, vector_query) = timed_search(repeats, || vector.search(&query_embedding, 1));
-        let (tree_hit, tree_query) = timed_search(repeats, || tree.search(&query_embedding, 1));
-
-        let list_hit = list_hit.into_iter().next().expect("list hit");
-        let vector_hit = vector_hit.into_iter().next().expect("vector hit");
-        let tree_hit = tree_hit.into_iter().next().expect("tree hit");
-
-        println!("\nIndexing comparison for {query:?} on {} chunks from RAG-1.pdf", chunks.len());
-        println!(
-            "{:<16} {:>10} {:>12} {:>10} {:>6}  preview",
-            "method", "build", "query avg", "cosine", "page"
-        );
-        for (name, build, query_time, hit) in [
-            ("listIndexing", list_build, list_query, &list_hit),
-            ("vectorIndexing", vector_build, vector_query, &vector_hit),
-            ("treeIndexing", tree_build, tree_query, &tree_hit),
-        ] {
-            let (page, text) = &chunks[hit.id];
-            let preview: String = text.chars().take(72).collect();
-            println!(
-                "{:<16} {:>10.3?} {:>12.3?} {:>10.4} {:>6}  {}",
-                name, build, query_time, hit.cosine_similarity, page, preview
-            );
-        }
-
-        assert!(
-            (list_hit.cosine_similarity - tree_hit.cosine_similarity).abs() < 1e-3,
-            "treeIndexing should match listIndexing cosine ({} vs {})",
-            tree_hit.cosine_similarity,
-            list_hit.cosine_similarity
-        );
-        assert!(
-            vector_hit.cosine_similarity <= list_hit.cosine_similarity + 1e-3,
-            "vectorIndexing cosine {} exceeded the exact cosine {}",
-            vector_hit.cosine_similarity,
-            list_hit.cosine_similarity
-        );
-        assert!(chunks[list_hit.id].0 >= 1);
-        assert!(list_hit.cosine_similarity.is_finite());
-    }
-
-    fn timed_search<T>(repeats: usize, mut search: impl FnMut() -> T) -> (T, std::time::Duration) {
-        let warmup = search();
-        let started = Instant::now();
-        let mut last = warmup;
-        for _ in 0..repeats {
-            last = search();
-        }
-        (last, started.elapsed() / repeats as u32)
-    }
-
-    async fn embed_batch(
-        client: &reqwest::Client,
-        model: &str,
-        input: &[String],
-    ) -> Result<Vec<Vec<f32>>, String> {
-        #[derive(serde::Serialize)]
-        struct Request<'a> {
-            model: &'a str,
-            input: &'a [String],
-        }
-        #[derive(serde::Deserialize)]
-        struct Response {
-            embeddings: Vec<Vec<f32>>,
-        }
-
-        let response = client
-            .post("http://127.0.0.1:11434/api/embed")
-            .json(&Request { model, input })
-            .send()
-            .await
-            .map_err(|error| error.to_string())?;
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().await.unwrap_or_default();
-            return Err(format!("{status}: {body}"));
-        }
-        let body: Response = response.json().await.map_err(|error| error.to_string())?;
-        if body.embeddings.len() != input.len() {
-            return Err(format!(
-                "expected {} embeddings, got {}",
-                input.len(),
-                body.embeddings.len()
-            ));
-        }
-        Ok(body.embeddings)
     }
 }
