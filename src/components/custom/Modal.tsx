@@ -35,7 +35,7 @@ export const Modal = ({
 };
 
 export const ModalHeader = ({ children, onClose }: { children: React.ReactNode; onClose: () => void }) => {
-    return <div className="flex items-center justify-between concept-card-title" >
+    return <div className="flex items-center border-b border-border pb-4 justify-between concept-card-title" >
         {children}
         <Button variant="ghost" onClick={() => onClose()}>
             <X className="w-4 h-4" />
@@ -44,9 +44,9 @@ export const ModalHeader = ({ children, onClose }: { children: React.ReactNode; 
 };
 
 export const ModalBody = ({ children }: { children: React.ReactNode }) => {
-    return <div className="mt-8 text-gray-500 flex-1 text-sm text-justify">{children}</div>;
+    return <div className="mt-2 text-gray-500 flex-1 text-sm text-justify">{children}</div>;
 };
 
 export const ModalTitle = ({ children }: { children: React.ReactNode }) => {
-    return <div className="mt-2">{children}</div>;
+    return <div className="mt-0">{children}</div>;
 }
