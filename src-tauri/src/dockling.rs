@@ -4,14 +4,23 @@ use tauri::Manager;
 
 // ─── DocklingProcess State ─────────────────────────────────────────────────────
 
+fn find_free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .map(|addr| addr.port())
+        .unwrap_or(48484)
+}
+
 pub struct DocklingProcess {
     pub child: Arc<Mutex<Option<Child>>>,
+    pub port: u16,
 }
 
 impl DocklingProcess {
     pub fn new() -> Self {
         Self {
             child: Arc::new(Mutex::new(None)),
+            port: find_free_port(),
         }
     }
 }
@@ -76,9 +85,10 @@ fn apply_platform_flags(cmd: &mut Command) {
 }
 
 pub fn start_dockling(app: tauri::AppHandle) {
+    let port = app.state::<DocklingProcess>().port;
     std::thread::spawn(move || {
         let mut cmd = if let Some(sidecar) = find_bundled_sidecar() {
-            println!("[Dockling] Starting bundled sidecar {}", sidecar.display());
+            println!("[Dockling] Starting bundled sidecar {} on port {}", sidecar.display(), port);
             Command::new(sidecar)
         } else {
             let backend_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -94,13 +104,21 @@ pub fn start_dockling(app: tauri::AppHandle) {
             }
 
             let python = find_dev_python(&backend_dir);
-            println!("[Dockling] Starting {} with {}", script.display(), python.display());
+            println!(
+                "[Dockling] Starting {} with {} on port {}",
+                script.display(),
+                python.display(),
+                port
+            );
             let mut py_cmd = Command::new(&python);
             py_cmd.arg(&script).current_dir(&backend_dir);
             py_cmd
         };
 
-        cmd.stdin(Stdio::null());
+        let port_str = port.to_string();
+        cmd.args(["--port", &port_str])
+            .env("DOCKLING_PORT", &port_str)
+            .stdin(Stdio::null());
         apply_platform_flags(&mut cmd);
 
         let child = match cmd.spawn() {
@@ -140,7 +158,17 @@ struct ConvertResponse {
 }
 
 #[tauri::command]
-pub async fn convert_pdf_to_markdown(path: String) -> Result<String, String> {
+pub fn get_dockling_port(state: tauri::State<'_, DocklingProcess>) -> u16 {
+    state.port
+}
+
+#[tauri::command]
+pub async fn convert_pdf_to_markdown(
+    path: String,
+    state: tauri::State<'_, DocklingProcess>,
+) -> Result<String, String> {
+    let port = state.port;
+    let convert_url = format!("http://127.0.0.1:{}/convert", port);
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(300))
         .build()
@@ -150,7 +178,7 @@ pub async fn convert_pdf_to_markdown(path: String) -> Result<String, String> {
     let mut response = None;
     for attempt in 0..60 {
         match client
-            .post("http://127.0.0.1:48484/convert")
+            .post(&convert_url)
             .json(&ConvertRequest { path: path.clone() })
             .send()
             .await
@@ -173,7 +201,8 @@ pub async fn convert_pdf_to_markdown(path: String) -> Result<String, String> {
         #[cfg(not(target_os = "windows"))]
         let setup_hint = "Run dockling_backend/setup.sh to build the dockling sidecar binary.";
         format!(
-            "Failed to reach Docling backend at 127.0.0.1:48484 after 60 seconds: {}. {}",
+            "Failed to reach Docling backend at 127.0.0.1:{} after 60 seconds: {}. {}",
+            port,
             last_error.map(|e| e.to_string()).unwrap_or_else(|| "unknown connection error".into()),
             setup_hint
         )

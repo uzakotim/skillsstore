@@ -9,7 +9,7 @@ pub mod sqlx_db;
 
 // Re-exports for backup.rs and external consumers
 pub use books::AppStorage;
-pub use dockling::{convert_pdf_to_markdown, start_dockling, DocklingProcess};
+pub use dockling::{convert_pdf_to_markdown, get_dockling_port, start_dockling, DocklingProcess};
 pub use ollama::{ModelConfig, ModelConfigState, OllamaProcess};
 
 use books::{delete_book, get_books, get_chunks, reorder_books, search_context, upload_pdf};
@@ -109,6 +109,7 @@ pub fn run() {
             backup::load_backup,
             // Dockling
             convert_pdf_to_markdown,
+            get_dockling_port,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

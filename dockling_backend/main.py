@@ -1,3 +1,5 @@
+import argparse
+import os
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -125,4 +127,12 @@ def enhance_prompt(req: PromptRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 if __name__ == "__main__":
-    uvicorn.run(app, host="127.0.0.1", port=48484)
+    parser = argparse.ArgumentParser(description="Dockling backend server")
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=int(os.environ.get("DOCKLING_PORT", "48484")),
+        help="Port to bind the server to",
+    )
+    args = parser.parse_args()
+    uvicorn.run(app, host="127.0.0.1", port=args.port)

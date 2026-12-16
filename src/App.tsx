@@ -541,7 +541,8 @@ function App() {
 
     try {
       setConsoleMsg("Enhancing prompt with synonyms...");
-      const response = await fetch("http://127.0.0.1:48484/enhance-prompt", {
+      const docklingPort = await invoke<number>("get_dockling_port");
+      const response = await fetch(`http://127.0.0.1:${docklingPort}/enhance-prompt`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
