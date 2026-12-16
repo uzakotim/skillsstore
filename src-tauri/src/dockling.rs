@@ -38,10 +38,9 @@ fn sidecar_binary_name() -> &'static str {
     }
 }
 
-fn find_bundled_sidecar() -> Option<std::path::PathBuf> {
-    let exe_path = std::env::current_exe().ok()?;
-    let exe_dir = exe_path.parent()?;
-    let candidate = exe_dir.join(sidecar_binary_name());
+fn find_bundled_sidecar(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    let resource_dir = app.path().resource_dir().ok()?;
+    let candidate = resource_dir.join("dockling").join(sidecar_binary_name());
     if candidate.is_file() {
         Some(candidate)
     } else {
@@ -87,9 +86,17 @@ fn apply_platform_flags(cmd: &mut Command) {
 pub fn start_dockling(app: tauri::AppHandle) {
     let port = app.state::<DocklingProcess>().port;
     std::thread::spawn(move || {
-        let mut cmd = if let Some(sidecar) = find_bundled_sidecar() {
-            println!("[Dockling] Starting bundled sidecar {} on port {}", sidecar.display(), port);
-            Command::new(sidecar)
+        let mut cmd = if let Some(sidecar) = find_bundled_sidecar(&app) {
+            println!(
+                "[Dockling] Starting bundled sidecar {} on port {}",
+                sidecar.display(),
+                port
+            );
+            let mut c = Command::new(&sidecar);
+            if let Some(parent) = sidecar.parent() {
+                c.current_dir(parent);
+            }
+            c
         } else {
             let backend_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("..")
@@ -129,7 +136,11 @@ pub fn start_dockling(app: tauri::AppHandle) {
             }
         };
 
-        app.state::<DocklingProcess>().child.lock().unwrap().replace(child);
+        app.state::<DocklingProcess>()
+            .child
+            .lock()
+            .unwrap()
+            .replace(child);
         println!("[Dockling] Backend process started.");
     });
 }
@@ -268,6 +279,9 @@ pub async fn enhance_prompt(
             .text()
             .await
             .unwrap_or_else(|_| format!("HTTP {}", status));
-        Err(format!("Dockling enhance-prompt error ({}): {}", status, text))
+        Err(format!(
+            "Dockling enhance-prompt error ({}): {}",
+            status, text
+        ))
     }
 }

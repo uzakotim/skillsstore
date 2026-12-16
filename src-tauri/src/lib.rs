@@ -33,11 +33,11 @@ fn greet(name: &str) -> String {
     format!("Hello, {}! You've been greeted from Rust!", name)
 }
 
-// ─── App Setup ────────────────────────────────────────────────────────────────
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             // Resolve canonical App Data Directory
             let app_data_dir = app
@@ -59,7 +59,8 @@ pub fn run() {
                 });
 
             // Automatically clean up any orphaned/ghost vectors from previously deleted books
-            let _ = tauri::async_runtime::block_on(books::purge_ghost_vectors(&pool, &app_data_dir));
+            let _ =
+                tauri::async_runtime::block_on(books::purge_ghost_vectors(&pool, &app_data_dir));
 
             // Load ModelConfigState using canonical app_data_dir
             let model_config = ModelConfigState::load(&app_data_dir);
@@ -79,8 +80,6 @@ pub fn run() {
 
             Ok(())
         })
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             greet,
             upload_pdf,

@@ -14,7 +14,7 @@ fi
 mkdir -p nltk_data
 .venv/bin/python -c "import nltk; [nltk.download(p, download_dir='./nltk_data') for p in ('wordnet', 'omw-1.4', 'stopwords', 'punkt')]"
 
-.venv/bin/python -m PyInstaller --noconfirm --onefile --name dockling \
+.venv/bin/python -m PyInstaller --noconfirm --onedir --name dockling \
   --collect-all en_core_web_sm \
   --collect-all latex2mathml \
   --collect-all docling_parse \
@@ -31,7 +31,7 @@ else
   TARGET_TRIPLE="x86_64-apple-darwin"
 fi
 
-mkdir -p ../src-tauri/binaries
-mv -f ./dist/dockling "../src-tauri/binaries/dockling-${TARGET_TRIPLE}"
-chmod +x "../src-tauri/binaries/dockling-${TARGET_TRIPLE}"
-echo "dockling_backend setup complete: ../src-tauri/binaries/dockling-${TARGET_TRIPLE}"
+# mkdir -p ../src-tauri/binaries
+# mv -f ./dist/dockling "../src-tauri/binaries/dockling-${TARGET_TRIPLE}"
+chmod +x ./dist/dockling/dockling
+echo "dockling_backend setup complete: ./dist/dockling/dockling"
