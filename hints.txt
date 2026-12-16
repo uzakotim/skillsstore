@@ -1,0 +1,2 @@
+PATH of database on Windows:
+C:\Users\<username>\AppData\Roaming\com.timuruzakov.skillsstore
