@@ -69,11 +69,12 @@ echo Downloading spaCy model en_core_web_sm...
 if errorlevel 1 exit /b 1
 
 echo Downloading NLTK corpora...
-".venv\Scripts\python.exe" -c "import nltk; nltk.download('wordnet'); nltk.download('omw-1.4'); nltk.download('stopwords'); nltk.download('punkt')"
+if not exist "nltk_data" mkdir "nltk_data"
+".venv\Scripts\python.exe" -c "import nltk; [nltk.download(p, download_dir='./nltk_data') for p in ('wordnet', 'omw-1.4', 'stopwords', 'punkt')]"
 if errorlevel 1 exit /b 1
 
 echo Building dockling.exe with PyInstaller...
-".venv\Scripts\python.exe" -m PyInstaller --onefile --name dockling --collect-all en_core_web_sm --collect-all latex2mathml --collect-all docling_parse --collect-all rapidocr --collect-all pypdfium2 --collect-all pypdfium2_raw main.py
+".venv\Scripts\python.exe" -m PyInstaller --noconfirm --onefile --name dockling --collect-all en_core_web_sm --collect-all latex2mathml --collect-all docling_parse --collect-all rapidocr --collect-all pypdfium2 --collect-all pypdfium2_raw --add-data "nltk_data;nltk_data" main.py
 if errorlevel 1 exit /b 1
 
 set "TARGET_TRIPLE=x86_64-pc-windows-msvc"

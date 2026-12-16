@@ -145,7 +145,7 @@ pub fn stop_dockling(state: &DocklingProcess) {
     }
 }
 
-// ─── Tauri Command ────────────────────────────────────────────────────────────
+// ─── Tauri Commands ───────────────────────────────────────────────────────────
 
 #[derive(serde::Serialize)]
 struct ConvertRequest {
@@ -155,6 +155,62 @@ struct ConvertRequest {
 #[derive(serde::Deserialize)]
 struct ConvertResponse {
     markdown: String,
+}
+
+#[derive(serde::Serialize)]
+struct EnhancePromptRequest {
+    prompt: String,
+    max_synonyms_per_word: u32,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+pub struct EnhancePromptResponse {
+    pub original_prompt: String,
+    pub enhanced_prompt: String,
+    pub keywords: Vec<String>,
+}
+
+async fn post_with_retry<T: serde::Serialize>(
+    url: &str,
+    payload: &T,
+    port: u16,
+    request_timeout_secs: u64,
+    max_wait_secs: u64,
+) -> Result<reqwest::Response, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(request_timeout_secs))
+        .build()
+        .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
+
+    let max_attempts = (max_wait_secs * 2).max(1);
+    let mut last_error = None;
+    for attempt in 0..max_attempts {
+        match client.post(url).json(payload).send().await {
+            Ok(result) => return Ok(result),
+            Err(error) if error.is_connect() && attempt + 1 < max_attempts => {
+                last_error = Some(error);
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
+            Err(error) => {
+                last_error = Some(error);
+                break;
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    let setup_hint = "Run dockling_backend\\setup.bat to build the dockling sidecar binary.";
+    #[cfg(not(target_os = "windows"))]
+    let setup_hint = "Run dockling_backend/setup.sh to build the dockling sidecar binary.";
+    Err(format!(
+        "Failed to reach Docling backend at 127.0.0.1:{} after {} seconds: {}. {}",
+        port,
+        max_wait_secs,
+        last_error
+            .map(|e| e.to_string())
+            .unwrap_or_else(|| "unknown connection error".into()),
+        setup_hint
+    ))
 }
 
 #[tauri::command]
@@ -169,47 +225,9 @@ pub async fn convert_pdf_to_markdown(
 ) -> Result<String, String> {
     let port = state.port;
     let convert_url = format!("http://127.0.0.1:{}/convert", port);
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(300))
-        .build()
-        .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
-
-    let mut last_error = None;
-    let mut response = None;
-    for attempt in 0..60 {
-        match client
-            .post(&convert_url)
-            .json(&ConvertRequest { path: path.clone() })
-            .send()
-            .await
-        {
-            Ok(result) => {
-                response = Some(result);
-                break;
-            }
-            Err(error) => {
-                last_error = Some(error);
-                if attempt < 59 {
-                    std::thread::sleep(std::time::Duration::from_secs(1));
-                }
-            }
-        }
-    }
-    let response = response.ok_or_else(|| {
-        #[cfg(target_os = "windows")]
-        let setup_hint = "Run dockling_backend\\setup.bat to build the dockling sidecar binary.";
-        #[cfg(not(target_os = "windows"))]
-        let setup_hint = "Run dockling_backend/setup.sh to build the dockling sidecar binary.";
-        format!(
-            "Failed to reach Docling backend at 127.0.0.1:{} after 60 seconds: {}. {}",
-            port,
-            last_error.map(|e| e.to_string()).unwrap_or_else(|| "unknown connection error".into()),
-            setup_hint
-        )
-    })?;
+    let response = post_with_retry(&convert_url, &ConvertRequest { path }, port, 300, 60).await?;
 
     let status = response.status();
-
     if status.is_success() {
         let body: ConvertResponse = response
             .json()
@@ -222,5 +240,34 @@ pub async fn convert_pdf_to_markdown(
             .await
             .unwrap_or_else(|_| format!("HTTP {}", status));
         Err(format!("Dockling backend error ({}): {}", status, text))
+    }
+}
+
+#[tauri::command]
+pub async fn enhance_prompt(
+    prompt: String,
+    max_synonyms_per_word: Option<u32>,
+    state: tauri::State<'_, DocklingProcess>,
+) -> Result<EnhancePromptResponse, String> {
+    let port = state.port;
+    let enhance_url = format!("http://127.0.0.1:{}/enhance-prompt", port);
+    let payload = EnhancePromptRequest {
+        prompt,
+        max_synonyms_per_word: max_synonyms_per_word.unwrap_or(2),
+    };
+    let response = post_with_retry(&enhance_url, &payload, port, 30, 30).await?;
+
+    let status = response.status();
+    if status.is_success() {
+        response
+            .json::<EnhancePromptResponse>()
+            .await
+            .map_err(|e| format!("Failed to parse enhance-prompt response: {}", e))
+    } else {
+        let text = response
+            .text()
+            .await
+            .unwrap_or_else(|_| format!("HTTP {}", status));
+        Err(format!("Dockling enhance-prompt error ({}): {}", status, text))
     }
 }

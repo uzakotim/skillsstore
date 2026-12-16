@@ -1,33 +1,66 @@
 import argparse
 import os
+import sys
+import threading
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from docling.document_converter import DocumentConverter
 import uvicorn
-import spacy
-import nltk
-from nltk.wsd import lesk
-from nltk.corpus import wordnet, stopwords
 
 app = FastAPI()
 
 # Add CORS middleware to allow requests from your Tauri app / frontend
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Allows all origins (or specify "http://localhost:1421" etc.)
-    allow_credentials=True,
-    allow_methods=["*"],  # Allows all methods (GET, POST, OPTIONS, etc.)
-    allow_headers=["*"],  # Allows all headers
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
-converter = DocumentConverter()
+_converter = None
+_converter_lock = threading.Lock()
 
-# Load spaCy model
-nlp = spacy.load("en_core_web_sm")
+_nlp_state = None
+_nlp_lock = threading.Lock()
 
-# Load NLTK stopwords
-stop_words = set(stopwords.words("english"))
+
+def get_converter():
+    global _converter
+    if _converter is None:
+        with _converter_lock:
+            if _converter is None:
+                from docling.document_converter import DocumentConverter
+
+                _converter = DocumentConverter()
+    return _converter
+
+
+def _configure_nltk_data_path(nltk_module):
+    candidates = []
+    if hasattr(sys, "_MEIPASS"):
+        candidates.append(os.path.join(sys._MEIPASS, "nltk_data"))
+    candidates.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "nltk_data"))
+    for path in reversed(candidates):
+        if os.path.isdir(path) and path not in nltk_module.data.path:
+            nltk_module.data.path.insert(0, path)
+
+
+def get_nlp_resources():
+    global _nlp_state
+    if _nlp_state is None:
+        with _nlp_lock:
+            if _nlp_state is None:
+                import spacy
+                import nltk
+                from nltk.wsd import lesk
+                from nltk.corpus import wordnet, stopwords
+
+                _configure_nltk_data_path(nltk)
+                nlp = spacy.load("en_core_web_sm")
+                stop_words = set(stopwords.words("english"))
+                _nlp_state = (nlp, stop_words, lesk, wordnet)
+    return _nlp_state
 
 class ConvertRequest(BaseModel):
     path: str
@@ -43,13 +76,13 @@ def health():
 @app.post("/convert")
 def convert_pdf(req: ConvertRequest):
     try:
-        result = converter.convert(req.path)
+        result = get_converter().convert(req.path)
         markdown = result.document.export_to_markdown()
         return {"markdown": markdown}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-def get_wordnet_pos(spacy_pos):
+def get_wordnet_pos(spacy_pos, wordnet):
     if spacy_pos.startswith('J'):
         return wordnet.ADJ
     elif spacy_pos.startswith('V'):
@@ -63,6 +96,7 @@ def get_wordnet_pos(spacy_pos):
 @app.post("/enhance-prompt")
 def enhance_prompt(req: PromptRequest):
     try:
+        nlp, stop_words, lesk, wordnet = get_nlp_resources()
         doc = nlp(req.prompt)
         context_tokens = [t.text for t in doc]
         expansions = []
@@ -83,7 +117,7 @@ def enhance_prompt(req: PromptRequest):
             if token.is_upper or token.pos_ == "PROPN" or token.ent_type_:
                 continue
 
-            wn_pos = get_wordnet_pos(token.tag_)
+            wn_pos = get_wordnet_pos(token.tag_, wordnet)
             if not wn_pos:
                 continue
 

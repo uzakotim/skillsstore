@@ -541,24 +541,14 @@ function App() {
 
     try {
       setConsoleMsg("Enhancing prompt with synonyms...");
-      const docklingPort = await invoke<number>("get_dockling_port");
-      const response = await fetch(`http://127.0.0.1:${docklingPort}/enhance-prompt`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Accept": "application/json",
-        },
-        body: JSON.stringify({
-          prompt: searchQuery,
-          max_synonyms_per_word: 2,
-        }),
+      const data = await invoke<{
+        original_prompt: string;
+        enhanced_prompt: string;
+        keywords: string[];
+      }>("enhance_prompt", {
+        prompt: searchQuery,
+        maxSynonymsPerWord: 2,
       });
-
-      if (!response.ok) {
-        throw new Error(`Server error: ${response.statusText}`);
-      }
-
-      const data = await response.json();
       queryToUse = data.enhanced_prompt;
 
       // Optionally update the input field so the user sees the enhanced version
