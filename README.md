@@ -52,12 +52,23 @@ Before you begin, ensure you have the following installed:
    yarn install
    ```
 
-3. **Run the application**:
+3. **Build the `dockling` backend sidecar binary** (required before `yarn tauri build`):
+   - **Windows**:
+     ```bat
+     dockling_backend\setup.bat
+     ```
+     This builds `src-tauri\binaries\dockling-x86_64-pc-windows-msvc.exe` (or `aarch64-pc-windows-msvc.exe` on ARM64).
+   - **macOS**:
+     ```bash
+     ./dockling_backend/setup.sh
+     ```
+
+4. **Run the application**:
    ```bash
    yarn tauri dev
    ```
 
-4. **Build Windows Installer / Executable**:
+5. **Build Windows Installer / Executable**:
    ```bash
    yarn tauri build
    ```

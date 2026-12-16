@@ -18,34 +18,95 @@ impl DocklingProcess {
 
 // ─── Start / Stop ─────────────────────────────────────────────────────────────
 
+fn sidecar_binary_name() -> &'static str {
+    #[cfg(target_os = "windows")]
+    {
+        "dockling.exe"
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        "dockling"
+    }
+}
+
+fn find_bundled_sidecar() -> Option<std::path::PathBuf> {
+    let exe_path = std::env::current_exe().ok()?;
+    let exe_dir = exe_path.parent()?;
+    let candidate = exe_dir.join(sidecar_binary_name());
+    if candidate.is_file() {
+        Some(candidate)
+    } else {
+        None
+    }
+}
+
+fn find_dev_python(backend_dir: &std::path::Path) -> std::path::PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        let venv_python = backend_dir.join(".venv").join("Scripts").join("python.exe");
+        if venv_python.is_file() {
+            return venv_python;
+        }
+        std::path::PathBuf::from("python")
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        for name in ["python3.10", "python3"] {
+            let venv_python = backend_dir.join(".venv").join("bin").join(name);
+            if venv_python.is_file() {
+                return venv_python;
+            }
+        }
+        std::path::PathBuf::from("python3.10")
+    }
+}
+
+fn apply_platform_flags(cmd: &mut Command) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = cmd;
+    }
+}
+
 pub fn start_dockling(app: tauri::AppHandle) {
     std::thread::spawn(move || {
-        let backend_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("dockling_backend");
-        let script = backend_dir.join("main.py");
-        if !script.is_file() {
-            eprintln!("[Dockling] Backend script not found: {}", script.display());
-            return;
-        }
-
-        let venv_python = backend_dir.join(".venv").join("bin").join("python3.10");
-        let python = if venv_python.is_file() {
-            venv_python
+        let mut cmd = if let Some(sidecar) = find_bundled_sidecar() {
+            println!("[Dockling] Starting bundled sidecar {}", sidecar.display());
+            Command::new(sidecar)
         } else {
-            std::path::PathBuf::from("python3.10")
+            let backend_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join("dockling_backend");
+            let script = backend_dir.join("main.py");
+            if !script.is_file() {
+                eprintln!(
+                    "[Dockling] Neither bundled sidecar nor backend script found: {}",
+                    script.display()
+                );
+                return;
+            }
+
+            let python = find_dev_python(&backend_dir);
+            println!("[Dockling] Starting {} with {}", script.display(), python.display());
+            let mut py_cmd = Command::new(&python);
+            py_cmd.arg(&script).current_dir(&backend_dir);
+            py_cmd
         };
 
-        println!("[Dockling] Starting {}", script.display());
-        let child = match Command::new(&python)
-            .arg(&script)
-            .current_dir(&backend_dir)
-            .stdin(Stdio::null())
-            .spawn()
-        {
+        cmd.stdin(Stdio::null());
+        apply_platform_flags(&mut cmd);
+
+        let child = match cmd.spawn() {
             Ok(child) => child,
             Err(e) => {
-                eprintln!("[Dockling] Failed to start {}: {}", python.display(), e);
+                eprintln!("[Dockling] Failed to start backend process: {}", e);
                 return;
             }
         };
@@ -107,9 +168,14 @@ pub async fn convert_pdf_to_markdown(path: String) -> Result<String, String> {
         }
     }
     let response = response.ok_or_else(|| {
+        #[cfg(target_os = "windows")]
+        let setup_hint = "Run dockling_backend\\setup.bat to build the dockling sidecar binary.";
+        #[cfg(not(target_os = "windows"))]
+        let setup_hint = "Run dockling_backend/setup.sh to build the dockling sidecar binary.";
         format!(
-            "Failed to reach Docling backend at 127.0.0.1:48484 after 60 seconds: {}. Run dockling_backend/setup.sh to install its Python dependencies.",
-            last_error.map(|e| e.to_string()).unwrap_or_else(|| "unknown connection error".into())
+            "Failed to reach Docling backend at 127.0.0.1:48484 after 60 seconds: {}. {}",
+            last_error.map(|e| e.to_string()).unwrap_or_else(|| "unknown connection error".into()),
+            setup_hint
         )
     })?;
 

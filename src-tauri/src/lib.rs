@@ -110,6 +110,12 @@ pub fn run() {
             // Dockling
             convert_pdf_to_markdown,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                let state = app_handle.state::<DocklingProcess>();
+                dockling::stop_dockling(&state);
+            }
+        });
 }
