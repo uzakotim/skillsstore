@@ -73,18 +73,24 @@ if not exist "nltk_data" mkdir "nltk_data"
 ".venv\Scripts\python.exe" -c "import nltk; [nltk.download(p, download_dir='./nltk_data') for p in ('wordnet', 'omw-1.4', 'stopwords', 'punkt')]"
 if errorlevel 1 exit /b 1
 
-echo Building dockling.exe with PyInstaller...
-".venv\Scripts\python.exe" -m PyInstaller --noconfirm --onefile --name dockling --collect-all en_core_web_sm --collect-all latex2mathml --collect-all docling_parse --collect-all rapidocr --collect-all pypdfium2 --collect-all pypdfium2_raw --add-data "nltk_data;nltk_data" main.py
+echo Building dockling directory bundle with PyInstaller...
+".venv\Scripts\python.exe" -m PyInstaller --noconfirm --onedir --name dockling ^
+  --collect-all en_core_web_sm ^
+  --collect-all latex2mathml ^
+  --collect-all docling_parse ^
+  --collect-all rapidocr ^
+  --collect-all pypdfium2 ^
+  --collect-all pypdfium2_raw ^
+  --add-data "nltk_data;nltk_data" ^
+  main.py
 if errorlevel 1 exit /b 1
 
-set "TARGET_TRIPLE=x86_64-pc-windows-msvc"
-if /I "%PROCESSOR_ARCHITECTURE%"=="ARM64" set "TARGET_TRIPLE=aarch64-pc-windows-msvc"
+if not exist "dist\dockling\dockling.exe" (
+    echo [ERROR] Expected output dist\dockling\dockling.exe was not created.
+    exit /b 1
+)
 
-if not exist "..\src-tauri\binaries" mkdir "..\src-tauri\binaries"
-move /Y "dist\dockling.exe" "..\src-tauri\binaries\dockling-%TARGET_TRIPLE%.exe"
-if errorlevel 1 exit /b 1
-
-echo dockling_backend setup complete: ..\src-tauri\binaries\dockling-%TARGET_TRIPLE%.exe
+echo dockling_backend setup complete: %SCRIPT_DIR%dist\dockling\dockling.exe
 endlocal
 exit /b 0
 
