@@ -73,7 +73,7 @@ echo Downloading NLTK corpora...
 if errorlevel 1 exit /b 1
 
 echo Building dockling.exe with PyInstaller...
-".venv\Scripts\python.exe" -m PyInstaller --onefile --name dockling --collect-all en_core_web_sm main.py
+".venv\Scripts\python.exe" -m PyInstaller --onefile --name dockling --collect-all en_core_web_sm --collect-all latex2mathml --collect-all docling_parse --collect-all rapidocr --collect-all pypdfium2 --collect-all pypdfium2_raw main.py
 if errorlevel 1 exit /b 1
 
 set "TARGET_TRIPLE=x86_64-pc-windows-msvc"
